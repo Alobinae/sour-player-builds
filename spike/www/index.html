@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>spike</title>
+<style>body{font:13px -apple-system,sans-serif;padding:50px 12px 12px}pre{white-space:pre-wrap}</style></head>
+<body><h3>Bundled UI to plain http</h3><pre id="out"></pre>
+<script src="hosts.js"></script>
+<script>
+const results = {};
+const out = document.getElementById('out');
+const log = (k, v) => { results[k] = v; console.log('SPIKE ' + k + ' ' + JSON.stringify(v)); out.textContent = Object.entries(results).map(([a, b]) => a + ': ' + JSON.stringify(b)).join('\n'); };
+const wait = (p, ms, label) => Promise.race([p, new Promise((r) => setTimeout(() => r(label), ms))]);
+async function run(host) {
+    const base = 'http://' + host;
+    try { const r = await wait(fetch(base + '/api/ping'), 6000, null); log(host + ' fetch', r ? r.status + ' ' + (await r.text()) : 'timeout'); } catch (e) { log(host + ' fetch', 'ERR ' + e); }
+    try { const r = await wait(fetch(base + '/api/nocors'), 6000, null); log(host + ' fetch-nocors', r ? r.status : 'timeout'); } catch (e) { log(host + ' fetch-nocors', 'ERR ' + e); }
+    await wait(new Promise((res) => { const x = new XMLHttpRequest(); x.open('GET', base + '/api/ping'); x.onload = () => { log(host + ' xhr', x.status); res(); }; x.onerror = () => { log(host + ' xhr', 'ERR'); res(); }; x.send(); }), 6000);
+    await wait(new Promise((res) => { const i = new Image(); i.onload = () => { log(host + ' img', 'ok ' + i.naturalWidth); res(); }; i.onerror = () => { log(host + ' img', 'ERR'); res(); }; i.src = base + '/pic.png?' + Math.random(); }), 6000);
+    await new Promise((res) => {
+        const a = new Audio();
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; log(host + ' audio', v); a.pause(); res(); } };
+        a.addEventListener('loadedmetadata', () => log(host + ' audio-meta', 'duration ' + a.duration));
+        a.addEventListener('playing', () => setTimeout(() => fin('playing t=' + a.currentTime.toFixed(2)), 1200));
+        a.addEventListener('error', () => fin('ERR code ' + (a.error && a.error.code)));
+        setTimeout(() => fin('timeout readyState=' + a.readyState + ' networkState=' + a.networkState), 9000);
+        a.src = base + '/tone.wav';
+        a.play().catch((e) => log(host + ' audio-play', 'ERR ' + e.name));
+    });
+    await new Promise((res) => {
+        try {
+            const es = new EventSource(base + '/sse');
+            const t = setTimeout(() => { log(host + ' sse', 'timeout'); es.close(); res(); }, 6000);
+            es.onmessage = (m) => { clearTimeout(t); log(host + ' sse', 'ok ' + m.data); es.close(); res(); };
+        } catch (e) { log(host + ' sse', 'ERR ' + e); res(); }
+    });
+}
+(async () => {
+    log('page', location.href + ' secure=' + window.isSecureContext + ' nativeFetch=' + !!window.CapacitorWebFetch);
+    for (const h of window.SPIKE_HOSTS) await run(h);
+    const d = encodeURIComponent(JSON.stringify(results));
+    new Image().src = 'http://' + window.SPIKE_HOSTS[0] + '/beacon?d=' + d;
+    try { await wait(fetch('http://' + window.SPIKE_HOSTS[0] + '/report', { method: 'POST', body: JSON.stringify(results) }), 5000); } catch {}
+    log('done', true);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+    "appId": "com.anjalo.sourspike",
+    "appName": "Spike",
+    "webDir": "www",
+    "loggingBehavior": "production"
+}

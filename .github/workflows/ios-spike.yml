@@ -1,0 +1,77 @@
+# Test for 0.17 ("Capacitor instead of PWA"): can a UI built INTO the iPhone app (capacitor://localhost)
+# reach plain-http servers (Navidrome, Hermes over Tailscale) for API calls, pictures, songs and live events?
+# Variants: plain WKWebView, and with CapacitorHttp (fetch/XHR through native code). Runs on a push to this
+# branch. Results: the job log ("== app" / "== server") and the spike-* artifacts (screenshot, logs).
+name: iPhone bundled-UI test
+
+on:
+    push:
+        branches: [ios-spike]
+
+jobs:
+    spike:
+        runs-on: macos-15
+        timeout-minutes: 40
+        strategy:
+            fail-fast: false
+            matrix:
+                variant: [plain, caphttp]
+        steps:
+            - uses: actions/checkout@v6
+
+            - name: Start the stand-in server
+              run: |
+                  nohup node spike/server.js > "$RUNNER_TEMP/server.log" 2>&1 &
+                  sleep 2
+                  curl -s http://127.0.0.1:8099/api/ping
+
+            - name: Make the app
+              working-directory: spike
+              run: |
+                  IP=$(ipconfig getifaddr en0 || true)
+                  [ -n "$IP" ] || IP=$(ifconfig | awk '/inet / && $2 != "127.0.0.1" {print $2; exit}')
+                  echo "window.SPIKE_HOSTS = ['127.0.0.1:8099', '$IP:8099'];" > www/hosts.js
+                  cat www/hosts.js
+                  if [ "${{ matrix.variant }}" = caphttp ]; then
+                      node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('capacitor.config.json','utf8'));c.plugins={CapacitorHttp:{enabled:true}};fs.writeFileSync('capacitor.config.json',JSON.stringify(c,null,4))"
+                  fi
+                  cat capacitor.config.json
+                  npm install --no-audit --no-fund
+                  npx cap add ios
+                  /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" ios/App/App/Info.plist
+                  /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" ios/App/App/Info.plist
+                  npx cap sync ios
+
+            - name: Build for the simulator
+              working-directory: spike/ios/App
+              run: |
+                  if [ -d App.xcworkspace ]; then T="-workspace App.xcworkspace"; else T="-project App.xcodeproj"; fi
+                  set -o pipefail
+                  xcodebuild $T -scheme App -configuration Debug -sdk iphonesimulator \
+                      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" \
+                      CODE_SIGNING_ALLOWED=NO build | tail -5
+
+            - name: Run it on a simulated iPhone
+              run: |
+                  APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name App.app | head -1)
+                  DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+                  echo "device $DEV"
+                  xcrun simctl boot "$DEV"
+                  xcrun simctl bootstatus "$DEV" -b > /dev/null
+                  xcrun simctl install "$DEV" "$APP"
+                  ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+                  (xcrun simctl launch --console-pty "$DEV" "$ID" > "$RUNNER_TEMP/app.log" 2>&1 &)
+                  for i in $(seq 1 75); do grep -q 'SPIKE done' "$RUNNER_TEMP/app.log" && break; grep -q REPORT "$RUNNER_TEMP/server.log" && break; sleep 2; done
+                  sleep 4
+                  mkdir -p "$RUNNER_TEMP/out"
+                  xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/out/screen.png"
+                  echo "== app"; grep -a "SPIKE" "$RUNNER_TEMP/app.log" || tail -60 "$RUNNER_TEMP/app.log"
+                  echo "== server"; cat "$RUNNER_TEMP/server.log"
+                  cp "$RUNNER_TEMP/app.log" "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/out/"
+
+            - name: Keep the results
+              if: always()
+              uses: actions/upload-artifact@v7
+              with:
+                  name: spike-${{ matrix.variant }}
+                  path: ${{ runner.temp }}/out
