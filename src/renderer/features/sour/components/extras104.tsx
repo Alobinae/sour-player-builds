@@ -15,10 +15,12 @@ import { useHermesUrl } from '/@/renderer/features/hermes-video/store/hermes-vid
 import { useCustom } from '/@/renderer/features/sour/components/customize';
 import { Card } from '/@/renderer/features/sour/components/hub-panels';
 import { useMyProfile, useSourStore } from '/@/renderer/features/sour/store/sour.store';
+import { useHandoffNote } from '/@/renderer/features/sour/updates/handoff';
 import { openTestLog } from '/@/renderer/features/sour/updates/test-log';
 import { usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { usePlayerStoreBase } from '/@/renderer/store/player.store';
 import { useTimestampStoreBase } from '/@/renderer/store/timestamp.store';
+import { APP_NAME } from '/@/shared/citrus';
 import { Button } from '/@/shared/components/button/button';
 import { Group } from '/@/shared/components/group/group';
 import { Stack } from '/@/shared/components/stack/stack';
@@ -111,6 +113,22 @@ export const Announcement = () => {
         queryKey: ['hermes-announcement', url],
         refetchInterval: 10 * 60000,
     }).data;
+    // 0.16.3: first the note about the move to 0.17 (once, on computers), then the admins' own
+    const move = useHandoffNote();
+    if (move.show) {
+        return (
+            <div className={styles.announce}>
+                <span>
+                    {APP_NAME} 0.17 is coming soon, and it is a brand-new app. Your settings,
+                    sign-ins, queue and background pictures are now saved on this computer, so they
+                    move over with you. Nothing else to do: just take the update when it arrives.
+                </span>
+                <button onClick={move.dismiss} type="button">
+                    Got it
+                </button>
+            </div>
+        );
+    }
     if (!data?.text || data.at <= seen) return null;
     return (
         <div className={styles.announce}>
